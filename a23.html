@@ -1,0 +1,300 @@
+import React, { useEffect, useState } from 'react';
+import { debounce } from 'lodash';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Separator } from '@/components/ui/separator';
+import { AlertTriangle, CheckCircle, Info, Lightbulb, Bug } from 'lucide-react';
+
+interface AnalysisResult {
+  type: 'error' | 'warning' | 'info' | 'suggestion';
+  message: string;
+  line?: number;
+  severity: 'high' | 'medium' | 'low';
+}
+
+interface AnalysisPanelProps {
+  code: string;
+}
+
+/**
+ * A React component that analyzes code and displays issues and metrics.
+ * @param props - The component props.
+ * @param props.code - The code string to analyze.
+ */
+export const AnalysisPanel: React.FC<AnalysisPanelProps> = ({ code }) => {
+  const [analysis, setAnalysis] = useState<AnalysisResult[]>([]);
+  const [metrics, setMetrics] = useState({
+    complexity: 0,
+    maintainability: 0,
+    readability: 0,
+  });
+
+  useEffect(() => {
+    debouncedAnalyzeCode(code);
+    return () => debouncedAnalyzeCode.cancel();
+  }, [code]);
+
+  /**
+   * Analyzes the provided code for common issues and calculates metrics.
+   * @param code - The code string to analyze.
+   */
+  const analyzeCode = (code: string) => {
+    const results: AnalysisResult[] = [];
+    const lines = code.split('\n');
+    const definedVariables = new Set<string>();
+
+    // Collect defined variables
+    const variablePattern = /(?:const|let|var)\s+(\w+)/g;
+    let match;
+    while ((match = variablePattern.exec(code)) !== null) {
+      definedVariables.add(match[1]);
+    }
+
+    // Check for undefined variable usage
+    const variableUsagePattern = /\b(\w+)\b/g;
+    lines.forEach((line, index) => {
+      const lineNum = index + 1;
+      let usageMatch;
+      while ((usageMatch = variableUsagePattern.exec(line)) !== null) {
+        const variable = usageMatch[1];
+        if (
+          !['const', 'let', 'var', 'function'].includes(variable) &&
+          !definedVariables.has(variable) &&
+          !line.trim().startsWith('//')
+        ) {
+          results.push({
+            type: 'error',
+            message: `Undefined variable: ${variable}`,
+            line: lineNum,
+            severity: 'high',
+          });
+        }
+      }
+
+      // Check for common issues
+      if (line.includes('==') && !line.includes('===') && !line.trim().startsWith('//')) {
+        results.push({
+          type: 'warning',
+          message: 'Use strict equality (===) instead of loose equality (==)',
+          line: lineNum,
+          severity: 'medium',
+        });
+      }
+      if (line.includes('var ') && !line.trim().startsWith('//')) {
+        results.push({
+          type: 'suggestion',
+          message: 'Consider using const or let instead of var',
+          line: lineNum,
+          severity: 'low',
+        });
+      }
+      if (line.trim().length > 80) {
+        results.push({
+          type: 'info',
+          message: 'Line is too long. Consider breaking it into multiple lines',
+          line: lineNum,
+          severity: 'low',
+        });
+      }
+      if (line.includes('console.log') && !line.includes('//')) {
+        results.push({
+          type: 'info',
+          message: 'Consider removing console.log in production code',
+          line: lineNum,
+          severity: 'low',
+        });
+      }
+      // Refined semicolon check
+      if (
+        line.trim() &&
+        !line.trim().endsWith(';') &&
+        !line.trim().endsWith('{') &&
+        !line.trim().endsWith('}') &&
+        !line.trim().startsWith('//') &&
+        !line.trim().startsWith('if') &&
+        !line.trim().startsWith('else') &&
+        !line.trim().startsWith('for') &&
+        !line.trim().startsWith('while') &&
+        !line.trim().startsWith('return') &&
+        !line.trim().startsWith('function')
+      ) {
+        results.push({
+          type: 'warning',
+          message: 'Missing semicolon',
+          line: lineNum,
+          severity: 'medium',
+        });
+      }
+    });
+
+    // Add suggestions for code improvement
+    if (code.includes('function') && !code.includes('/**')) {
+      results.push({
+        type: 'suggestion',
+        message: 'Consider adding JSDoc comments to document your functions',
+        severity: 'low',
+      });
+    }
+    if (!code.includes('try') && code.includes('JSON.parse')) {
+      results.push({
+        type: 'warning',
+        message: 'JSON.parse should be wrapped in try-catch for error handling',
+        severity: 'high',
+      });
+    }
+
+    setAnalysis(results);
+
+    // Calculate metrics with improved complexity
+    const controlStructures = (code.match(/\b(if|for|while|switch)\b/g) || []).length;
+    const complexity = Math.min(100, Math.max(0, 100 - (results.filter(r => r.severity === 'high').length * 20 + controlStructures * 5)));
+    const maintainability = Math.min(100, Math.max(0, 90 - results.length * 5));
+    const readability = Math.min(100, Math.max(0, 95 - results.filter(r => r.type === 'info').length * 3));
+    setMetrics({
+      complexity,
+      maintainability,
+      readability,
+    });
+  };
+
+  const debouncedAnalyzeCode = debounce(analyzeCode, 500);
+
+  /**
+   * Returns the appropriate icon for the analysis result type.
+   * @param type - The type of analysis result.
+   * @returns JSX element representing the icon.
+   */
+  const getIcon = (type: AnalysisResult['type']) => {
+    switch (type) {
+      case 'error':
+        return <AlertTriangle className="h-4 w-4 text-destructive" />;
+      case 'warning':
+        return <AlertTriangle className="h-4 w-4 text-[hsl(var(--code-warning))]" />;
+      case 'info':
+        return <Info className="h-4 w-4 text-primary" />;
+      case 'suggestion':
+        return <Lightbulb className="h-4 w-4 text-accent" />;
+      default:
+        return <CheckCircle className="h-4 w-4" />;
+    }
+  };
+
+  /**
+   * Returns the badge variant based on the analysis result type.
+   * @param type - The type of analysis result.
+   * @returns The badge variant string.
+   */
+  const getBadgeVariant = (type: AnalysisResult['type']) => {
+    switch (type) {
+      case 'error':
+        return 'destructive';
+      case 'warning':
+        return 'secondary';
+      case 'info':
+        return 'outline';
+      case 'suggestion':
+        return 'default';
+      default:
+        return 'outline';
+    }
+  };
+
+  /**
+   * Returns the color class for a metric based on its value.
+   * @param value - The metric value (0-100).
+   * @returns The Tailwind color class.
+   */
+  const getMetricColor = (value: number) => {
+    if (value >= 80) return 'text-[hsl(var(--code-success))]';
+    if (value >= 60) return 'text-[hsl(var(--code-warning))]';
+    return 'text-destructive';
+  };
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg flex items-center gap-2">
+            <Bug className="h-5 w-5" />
+            Code Analysis
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-3 gap-4 mb-4">
+            <div className="text-center">
+              <div className={`text-2xl font-bold ${getMetricColor(metrics.complexity)}`}>
+                {metrics.complexity}%
+              </div>
+              <div className="text-sm text-muted-foreground">Complexity</div>
+            </div>
+            <div className="text-center">
+              <div className={`text-2xl font-bold ${getMetricColor(metrics.maintainability)}`}>
+                {metrics.maintainability}%
+              </div>
+              <div className="text-sm text-muted-foreground">Maintainability</div>
+            </div>
+            <div className="text-center">
+              <div className={`text-2xl font-bold ${getMetricColor(metrics.readability)}`}>
+                {metrics.readability}%
+              </div>
+              <div className="text-sm text-muted-foreground">Readability</div>
+            </div>
+          </div>
+          <Separator className="my-4" />
+          <ScrollArea className="h-[300px]" aria-label="Code analysis results">
+            {analysis.length === 0 ? (
+              <div className="flex items-center justify-center h-32 text-muted-foreground">
+                <div className="text-center">
+                  <CheckCircle className="h-8 w-8 mx-auto mb-2 text-[hsl(var(--code-success))]" />
+                  <p>No issues found! Great job!</p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {analysis.map((result, index) => (
+                  <Alert
+                    key={index}
+                    className="border-l-4"
+                    aria-label={`Analysis result: ${result.type}`}
+                    style={{
+                      borderLeftColor:
+                        result.type === 'error'
+                          ? 'hsl(var(--destructive))'
+                          : result.type === 'warning'
+                          ? 'hsl(var(--code-warning))'
+                          : result.type === 'suggestion'
+                          ? 'hsl(var(--accent))'
+                          : 'hsl(var(--primary))',
+                    }}
+                  >
+                    <div className="flex items-start gap-3">
+                      {getIcon(result.type)}
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2 mb-1">
+                          <Badge variant={getBadgeVariant(result.type)} className="text-xs">
+                            {result.type.toUpperCase()}
+                          </Badge>
+                          {result.line && (
+                            <Badge variant="outline" className="text-xs">
+                              Line {result.line}
+                            </Badge>
+                          )}
+                          <Badge variant="outline" className="text-xs">
+                            {result.severity}
+                          </Badge>
+                        </div>
+                        <AlertDescription>{result.message}</AlertDescription>
+                      </div>
+                    </div>
+                  </Alert>
+                ))}
+              </div>
+            )}
+          </ScrollArea>
+        </CardContent>
+      </Card>
+    </div>
+  );
+};
